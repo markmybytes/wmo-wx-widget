@@ -172,29 +172,29 @@ export type WmoCountryResponse = {
   >;
 };
 
-/**
- * Represents the response structure for a present weather from `/{local}/json/present.xml`.
- */
-export type WmoPresentWxResponse = {
-  present: Array<{
-    cityId: number;
-    daynightcode: "" | "a" | "b";
-    iconNum: string;
-    issue: string;
-    moonrise: string;
-    moonset: string;
-    rh: "" | number;
-    stnId: string;
-    stnName: string;
-    sundate: string;
-    sunrise: string;
-    sunset: string;
-    temp: "" | number;
-    wd: string;
-    ws: string;
-    wxImageCode: string;
-    wxdesc: string;
-  }>;
+/** A per-city present-weather observation from WMO. */
+export type WmoPresentEntry = {
+  cityId: number;
+  daynightcode: "" | "a" | "b";
+  issue: string;
+  moonrise: string;
+  moonset: string;
+  rh: "" | number;
+  stnId: string;
+  stnName: string;
+  sundate: string;
+  sunrise: string;
+  sunset: string;
+  temp: "" | number;
+  wd: string;
+  ws: string;
+  wxImageCode: string;
+  wxdesc: string;
+};
+
+/** Response from the aggregate present-weather feed. */
+export type WmoPresentAllResponse = {
+  present: Record<string, WmoPresentEntry & { iconNum: string }>;
 };
 
 const wmoUrl = "https://worldweather.wmo.int";
@@ -217,14 +217,14 @@ const wmoCode: Record<AppLocale, string> = {
 };
 
 /**
- * Generates the URL for a WMO weather icon based on the icon ID.
+ * Generates the URL for a WMO weather icon based on its two-digit code.
  *
- * @param id - The four-digit icon ID.
+ * @param code - The two-digit icon code.
  * @param daynightCode - Code that indicate day or night version (if available).
  * @returns The URL of the weather icon.
  */
-function wxIconUrl(id: string, daynightCode: string) {
-  return `${wmoUrl}/images/i${parseInt(id.slice(0, id.length - 2))}${daynightCode}.png`;
+function wxIconUrl(code: string, daynightCode: string) {
+  return `${wmoUrl}/images/i${parseInt(code)}${daynightCode}.png`;
 }
 
 /** Fetches a URL and parses its JSON body, mapping parse failures to a descriptive error. */
@@ -327,15 +327,14 @@ export async function forecasts(
           min: { unit, val: parseTemp(day.minTemp, day.minTempF, unit) },
           max: { unit, val: parseTemp(day.maxTemp, day.maxTempF, unit) },
         },
-        icon: day.weatherIcon != 0 ? wxIconUrl(day.weatherIcon.toString(), "") : null,
+        icon: day.weatherIcon != 0 ? wxIconUrl(day.weatherIcon.toString().slice(0, -2), "") : null,
       }))
       .slice(0, Math.max(Math.abs(days), 1)),
   };
 }
 
 /**
- * Fetches the present weather data for a specified city. Throws a RangeError
- * when the feed carries no entry for the city.
+ * Fetches the present weather data for a specified city.
  *
  * @param cityId - The ID of the city.
  * @param locale - The locale code.
@@ -349,13 +348,8 @@ export async function present(
   unit: TempUnit,
   windUnit: WindUnit,
 ): Promise<PresentWeather> {
-  const json = await getJson<WmoPresentWxResponse>(`${wmoUrl}/${wmoCode[locale]}/json/present.xml`);
-
-  const wx = Object.values(json.present).find((v) => v.cityId == cityId);
-
-  if (!wx) {
-    throw new RangeError(`No data for the city (id: ${cityId})`);
-  }
+  const apiLocale = wmoCode[locale];
+  const wx = await getJson<WmoPresentEntry>(`${wmoUrl}/${apiLocale}/json/present_${cityId}.json`);
 
   return {
     issueAt: parseIssueTime(wx.issue),
@@ -365,7 +359,7 @@ export async function present(
     },
     rh: wx.rh || null,
     weather: wx.wxdesc,
-    icon: wx.iconNum !== "" ? wxIconUrl(wx.iconNum, wx.daynightcode) : null,
+    icon: wx.wxImageCode ? wxIconUrl(wx.wxImageCode, wx.daynightcode) : null,
     wind:
       wx.wd !== "" && wx.ws !== ""
         ? {
@@ -379,6 +373,11 @@ export async function present(
       set: parseSunTime(wx.sundate, wx.sunset),
     },
   };
+}
+
+/** Fetches every present-weather observation from the aggregate feed. */
+export async function presentAll(locale: AppLocale): Promise<WmoPresentAllResponse> {
+  return getJson<WmoPresentAllResponse>(`${wmoUrl}/${wmoCode[locale]}/json/present.xml`);
 }
 
 /**
